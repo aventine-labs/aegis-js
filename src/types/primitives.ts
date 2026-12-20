@@ -190,14 +190,21 @@ export const basisPoints: FieldDefinition<number> = {
 };
 
 /**
- * PriceTicks (i64, 8 bytes): Deterministic order-book price in integer ticks.
+ * PriceTicks (u64, 8 bytes): Deterministic unsigned order-book price in integer ticks.
+ * Matches Aegis compiler v3.x (`PriceTicks == u64`) and rejects negative values.
  */
 export const priceTicks: FieldDefinition<bigint> = {
   name: 'PriceTicks',
   byteLength: 8,
   alignment: 8,
-  getter: (v, o) => v.getBigInt64(o, true),
-  setter: (v, o, val) => v.setBigInt64(o, BigInt(val), true)
+  getter: (v, o) => v.getBigUint64(o, true),
+  setter: (v, o, val) => {
+    const b = BigInt(val);
+    if (b < 0n || b > 18446744073709551615n) {
+      throw new RangeError(`AEGIS_TRAP_CAST_OVERFLOW: PriceTicks requires u64 [0, 2^64-1], got ${b}`);
+    }
+    v.setBigUint64(o, b, true);
+  }
 };
 
 /**
