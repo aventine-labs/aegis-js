@@ -3,10 +3,10 @@
 > **The Standard Library for Silicon-Speed, Zero-GC Flat Memory Arenas in JavaScript and Node.js.**
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-8%20passing-brightgreen.svg)]()
-[![Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)]()
-[![Throughput](https://img.shields.io/badge/throughput-118M%20ops%2Fsec-orange.svg)]()
-[![Zero-GC](https://img.shields.io/badge/GC%20Pauses-0.00%20ms-success.svg)]()
+[![Tests](https://img.shields.io/badge/tests-14%20passing-brightgreen.svg)](#verification-via-v8-gc-tracing)
+[![Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](#zero-external-runtime-dependencies)
+[![Throughput](https://img.shields.io/badge/throughput-118M%20ops%2Fsec-orange.svg)](#empirical-benchmark-receipts)
+[![Zero-GC](https://img.shields.io/badge/GC%20Pauses-0.00%20ms-success.svg)](#verification-via-v8-gc-tracing)
 
 `Aegis.js` brings the 64-byte hardware cache line discipline used by Wall Street matching engines and the Linux kernel into the JavaScript ecosystem with **zero runtime dependencies**. 
 
@@ -99,13 +99,9 @@ orders.forEach((order) => {
 });
 ```
 
-### 3. Direct Compilation from `.aeg` Kernels (`aegisc build --target aegis-js`)
+### 3. Optional Enterprise Toolchain Integration (Aegis Compiler)
 
-Compile Z3-proved `.aeg` modules directly into ready-to-import `@aventine/aegis-js` modules (`.aegis_js.js` + `.aegis_js.d.ts`) with pre-compiled 64-byte `Aegis.struct` schemas, runtime `@requires` boundary guards, and TypeScript contract definitions:
-
-```bash
-aegisc build kernel.aeg --target aegis-js
-```
+`@aventine/aegis-js` is a 100% standalone open-source library requiring no external compiler. For enterprise teams using Aventine Labs' proprietary Aegis systems compiler (`aegisc`), formally verified `.aeg` modules can also emit pre-compiled 64-byte `Aegis.struct` schemas and TypeScript contracts targeting `@aventine/aegis-js` directly.
 
 ---
 

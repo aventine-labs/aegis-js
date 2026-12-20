@@ -55,7 +55,7 @@ export const Aegis = {
   fixedString,
   fixedBytes,
 
-  // Aegis v2.2 Fixed-Point Domain Types & Checked 128-Bit Intrinsics
+  // Aegis v3.0 Fixed-Point Domain Types & Checked 128-Bit Intrinsics
   currencyCents,
   basisPoints,
   priceTicks,

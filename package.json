@@ -2,14 +2,20 @@
   "name": "@aventine/aegis-js",
   "version": "1.0.0",
   "description": "The Standard Library for Silicon-Speed, Zero-GC Flat Memory Arenas in JavaScript and Node.js",
-  "main": "dist/index.js",
-  "module": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "type": "module",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
     }
   },
   "files": [
@@ -19,9 +25,10 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc",
-    "test": "node --expose-gc --test dist/__tests__/*.test.js",
-    "test:src": "node --expose-gc --test --loader ts-node/esm src/__tests__/*.test.ts",
+    "build": "tsc && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json', JSON.stringify({ type: 'commonjs' }, null, 2) + '\\n')\"",
+    "test": "node --expose-gc --test dist/__tests__/*.test.js && npm run test:cjs",
+    "test:cjs": "node -e \"const { Aegis, mulDivI64 } = require('./dist/cjs/index.js'); if (typeof Aegis.struct !== 'function' || mulDivI64(1000000000000n, 250n, 10000n) !== 25000000000n) { process.exit(1); } console.log('CJS dual-export smoke test passed.');\"",
+    "test:src": "npm run build && npm test",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
@@ -52,6 +59,7 @@
     "url": "https://github.com/aventine-labs/aegis-js/issues"
   },
   "devDependencies": {
+    "@types/node": "^22.0.0",
     "typescript": "^5.4.0",
     "vitepress": "^1.0.0"
   }

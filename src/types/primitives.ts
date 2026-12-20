@@ -106,27 +106,35 @@ export const boolean: FieldDefinition<boolean> = {
 };
 
 /**
- * Fixed-width UTF-8 encoded string field. Zero dynamic heap allocation on write.
+ * Fixed-width UTF-8 encoded string field. Strictly zero dynamic heap allocation on write
+ * via pre-allocated scratch buffer + TextEncoder.encodeInto, and SharedArrayBuffer-safe.
  * Automatically handles null-termination and bounded reading.
  */
 export function fixedString(bytes: number): FieldDefinition<string> {
   if (bytes <= 0) throw new Error('fixedString length must be greater than 0');
+  const scratch = new Uint8Array(bytes);
   return {
     name: `fixedString[${bytes}]`,
     byteLength: bytes,
     alignment: 1,
-    getter: (_v, offset, buffer) => {
-      const u8 = new Uint8Array(buffer, offset, bytes);
+    getter: (v, offset, _buffer) => {
       let len = 0;
-      while (len < bytes && u8[len] !== 0) len++;
-      return textDecoder.decode(u8.subarray(0, len));
+      while (len < bytes) {
+        const b = v.getUint8(offset + len);
+        if (b === 0) break;
+        scratch[len++] = b;
+      }
+      return textDecoder.decode(scratch.subarray(0, len));
     },
-    setter: (_v, offset, val, buffer) => {
-      const u8 = new Uint8Array(buffer, offset, bytes);
-      u8.fill(0);
-      const encoded = textEncoder.encode(val);
-      const writeLen = Math.min(encoded.length, bytes);
-      u8.set(encoded.subarray(0, writeLen));
+    setter: (v, offset, val, _buffer) => {
+      const { written } = textEncoder.encodeInto(val, scratch);
+      const count = written ?? 0;
+      for (let i = 0; i < count; i++) {
+        v.setUint8(offset + i, scratch[i]);
+      }
+      for (let i = count; i < bytes; i++) {
+        v.setUint8(offset + i, 0);
+      }
     }
   };
 }
@@ -153,7 +161,7 @@ export function fixedBytes(bytes: number): FieldDefinition<Uint8Array> {
 }
 
 // ============================================================================
-// AEGIS v2.2 DETERMINISTIC FIXED-POINT DOMAIN TYPES & 128-BIT INTRINSICS
+// AEGIS v3.0 DETERMINISTIC FIXED-POINT DOMAIN TYPES & 128-BIT INTRINSICS
 // ============================================================================
 
 const I64_MIN = -9223372036854775808n;
@@ -227,7 +235,7 @@ export const durationNs: FieldDefinition<bigint> = {
 
 /**
  * Checked 128-bit intermediate multiply-divide: `(a * b) / d` truncated toward zero.
- * Matches Aegis v2.2 `mul_div_i64(a, b, d)` with deterministic `AEGIS_TRAP_DIV_BY_ZERO`
+ * Matches Aegis v3.0 `mul_div_i64(a, b, d)` with deterministic `AEGIS_TRAP_DIV_BY_ZERO`
  * and `AEGIS_TRAP_INT_OVERFLOW` traps.
  */
 export function mulDivI64(a: bigint | number, b: bigint | number, d: bigint | number): bigint {
@@ -252,7 +260,7 @@ export function mulDivI64(a: bigint | number, b: bigint | number, d: bigint | nu
 
 /**
  * Checked 128-bit intermediate rounded multiply-divide: `round_half_up((a * b) / d)`.
- * Matches Aegis v2.2 `mul_div_round_i64(a, b, d)` with deterministic trap semantics.
+ * Matches Aegis v3.0 `mul_div_round_i64(a, b, d)` with deterministic trap semantics.
  */
 export function mulDivRoundI64(a: bigint | number, b: bigint | number, d: bigint | number): bigint {
   const ba = BigInt(a);

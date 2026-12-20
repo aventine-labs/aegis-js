@@ -16,7 +16,6 @@ If you believe you have discovered a security vulnerability, side-channel leak, 
 1. **Do NOT open a public GitHub issue.**
 2. Report the vulnerability privately via email to:
    - **security@aventinelabs.com**
-   - Alternatively: **mbgilbert@gmail.com**
 3. Please include:
    - A description of the vulnerability and attack vector.
    - Minimal reproducible proof-of-concept code or test script.
