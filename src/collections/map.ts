@@ -135,7 +135,25 @@ export class AegisMap<T = any> {
       }
       c.moveTo(slot);
       if ((c as any)[this._keyField] === key) {
-        this._occupiedBuffer[slot] = 0;
+        // Knuth Algorithm R backward-shift deletion: preserves linear-probe chains
+        // with zero tombstones so colliding keys after `slot` are never lost or duplicated.
+        const stride = this.struct.stride;
+        const bytes = new Uint8Array(this._buffer);
+        let hole = slot;
+        let next = (hole + 1) & this._mask;
+        while (this._occupiedBuffer[next] === 1) {
+          c.moveTo(next);
+          const nextKey = (c as any)[this._keyField] as string | number;
+          const home = fnv1a(nextKey) & this._mask;
+          const distFromHome = (next - home) & this._mask;
+          const distFromHole = (next - hole) & this._mask;
+          if (distFromHome >= distFromHole) {
+            bytes.copyWithin(hole * stride, next * stride, (next + 1) * stride);
+            hole = next;
+          }
+          next = (next + 1) & this._mask;
+        }
+        this._occupiedBuffer[hole] = 0;
         this._size--;
         return true;
       }

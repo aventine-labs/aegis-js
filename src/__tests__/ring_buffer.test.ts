@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { struct } from '../types/struct.js';
 import { uint32, float64 } from '../types/primitives.js';
-import { createRingBuffer } from '../collections/ring_buffer.js';
+import { AegisRingBuffer, createRingBuffer } from '../collections/ring_buffer.js';
 
 test('AegisRingBuffer: FIFO ordering, capacity mask, overflow rejection', () => {
   const EventSchema = struct({
@@ -49,4 +49,33 @@ test('AegisRingBuffer: FIFO ordering, capacity mask, overflow rejection', () => 
   const oldest = ring.dequeue();
   assert.ok(oldest);
   assert.equal(oldest.eventId, 104); // 103 was overwritten!
+});
+
+test('AegisRingBuffer: shared mode dequeue returns private snapshot immune to immediate producer overwrite', () => {
+  const EventSchema = struct({
+    eventId: uint32,
+    timestamp: float64
+  });
+
+  // Capacity 2 makes slot reuse happen immediately on the next enqueue
+  const producer = createRingBuffer<any>(EventSchema, { capacity: 2, shared: true });
+  const consumer = AegisRingBuffer.attachShared<any>(EventSchema, producer.buffer as SharedArrayBuffer, { capacity: 2 });
+
+  assert.equal(producer.enqueue({ eventId: 1, timestamp: 10.5 }), true);
+  assert.equal(producer.enqueue({ eventId: 2, timestamp: 20.5 }), true);
+
+  // Dequeue slot 0; producer immediately overwrites slot 0 before consumer reads fields!
+  const item = consumer.dequeue();
+  assert.ok(item);
+  assert.equal(producer.enqueue({ eventId: 999, timestamp: 999.5 }), true);
+
+  // Because shared dequeue copied slot 0 into private scratch BEFORE releasing HDR_TAIL,
+  // item MUST still read (1, 10.5), NOT torn/overwritten (999, 999.5)!
+  assert.equal(item.eventId, 1);
+  assert.equal(item.timestamp, 10.5);
+
+  const snap: Record<string, any> = {};
+  assert.equal(consumer.dequeueInto(snap), true);
+  assert.equal(snap.eventId, 2);
+  assert.equal(snap.timestamp, 20.5);
 });

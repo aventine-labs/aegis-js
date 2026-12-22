@@ -50,6 +50,10 @@ export class AegisRingBuffer<T = any> {
   private _overwrite: boolean;
   private _atomicHeader: Int32Array | null = null;
   private _headerByteOffset: number = 0;
+  private _scratchBuffer: ArrayBuffer | null = null;
+  private _scratchCursor: Cursor<T> | null = null;
+  private _dataBytesView: Uint8Array | null = null;
+  private _scratchBytesView: Uint8Array | null = null;
 
   constructor(structDef: StructDefinition<any>, options: RingBufferOptions, existingSharedBuffer?: SharedArrayBuffer) {
     this.struct = structDef;
@@ -91,6 +95,10 @@ export class AegisRingBuffer<T = any> {
         Atomics.store(this._atomicHeader, HDR_COUNT, 0);
         Atomics.store(this._atomicHeader, HDR_CAPACITY, this._capacity);
       }
+      this._scratchBuffer = new ArrayBuffer(structDef.stride);
+      this._scratchCursor = new Cursor<T>(structDef, this._scratchBuffer, 0);
+      this._dataBytesView = new Uint8Array(this._buffer, 0, dataBytes);
+      this._scratchBytesView = new Uint8Array(this._scratchBuffer);
     } else {
       this._buffer = new ArrayBuffer(dataBytes);
     }
@@ -122,7 +130,9 @@ export class AegisRingBuffer<T = any> {
 
   public get length(): number {
     if (this._atomicHeader !== null) {
-      return Atomics.load(this._atomicHeader, HDR_COUNT);
+      const head = Atomics.load(this._atomicHeader, HDR_HEAD);
+      const tail = Atomics.load(this._atomicHeader, HDR_TAIL);
+      return (head - tail) & 0x7fffffff;
     }
     return this._count;
   }
@@ -145,16 +155,19 @@ export class AegisRingBuffer<T = any> {
    */
   public enqueue(item: Partial<T> | Record<string, any>): boolean {
     if (this._atomicHeader !== null) {
-      const count = Atomics.load(this._atomicHeader, HDR_COUNT);
+      // Lock-free Lamport SPSC protocol: producer owns HDR_HEAD, consumer owns HDR_TAIL.
+      const head = Atomics.load(this._atomicHeader, HDR_HEAD);
+      const tail = Atomics.load(this._atomicHeader, HDR_TAIL);
+      const count = (head - tail) & 0x7fffffff;
       if (count >= this._capacity) {
         return false;
       }
-      const head = Atomics.load(this._atomicHeader, HDR_HEAD);
       const slot = head & this._mask;
       this._cursor.moveTo(slot).copyFrom(item);
+      // Release-store HDR_HEAD strictly AFTER payload bytes are written
       Atomics.store(this._atomicHeader, HDR_HEAD, (head + 1) & 0x7fffffff);
-      Atomics.add(this._atomicHeader, HDR_COUNT, 1);
-      Atomics.notify(this._atomicHeader, HDR_COUNT, 1);
+      Atomics.store(this._atomicHeader, HDR_COUNT, count + 1);
+      Atomics.notify(this._atomicHeader, HDR_HEAD, 1);
       return true;
     }
     if (this._count >= this._capacity) {
@@ -173,18 +186,17 @@ export class AegisRingBuffer<T = any> {
    */
   public enqueueOverwrite(item: Partial<T> | Record<string, any>): void {
     if (this._atomicHeader !== null) {
-      const count = Atomics.load(this._atomicHeader, HDR_COUNT);
-      if (count >= this._capacity) {
-        const tail = Atomics.load(this._atomicHeader, HDR_TAIL);
-        Atomics.store(this._atomicHeader, HDR_TAIL, (tail + 1) & 0x7fffffff);
-        Atomics.sub(this._atomicHeader, HDR_COUNT, 1);
-      }
       const head = Atomics.load(this._atomicHeader, HDR_HEAD);
+      let tail = Atomics.load(this._atomicHeader, HDR_TAIL);
+      if (((head - tail) & 0x7fffffff) >= this._capacity) {
+        tail = (tail + 1) & 0x7fffffff;
+        Atomics.store(this._atomicHeader, HDR_TAIL, tail);
+      }
       const slot = head & this._mask;
       this._cursor.moveTo(slot).copyFrom(item);
       Atomics.store(this._atomicHeader, HDR_HEAD, (head + 1) & 0x7fffffff);
-      Atomics.add(this._atomicHeader, HDR_COUNT, 1);
-      Atomics.notify(this._atomicHeader, HDR_COUNT, 1);
+      Atomics.store(this._atomicHeader, HDR_COUNT, ((head + 1 - tail) & 0x7fffffff));
+      Atomics.notify(this._atomicHeader, HDR_HEAD, 1);
       return;
     }
     if (this._count >= this._capacity) {
@@ -198,20 +210,26 @@ export class AegisRingBuffer<T = any> {
   }
 
   /**
-   * Dequeue the oldest item. Returns cursor pointing to the item, or null if empty.
+   * Dequeue the oldest item. In shared mode, copies slot bytes into a private
+   * zero-allocation scratch buffer BEFORE advancing HDR_TAIL so a concurrent
+   * producer thread can never overwrite the slot mid-read.
    */
   public dequeue(): T | null {
     if (this._atomicHeader !== null) {
-      const count = Atomics.load(this._atomicHeader, HDR_COUNT);
-      if (count <= 0) {
+      const tail = Atomics.load(this._atomicHeader, HDR_TAIL);
+      const head = Atomics.load(this._atomicHeader, HDR_HEAD);
+      if (tail === head) {
         return null;
       }
-      const tail = Atomics.load(this._atomicHeader, HDR_TAIL);
       const slot = tail & this._mask;
-      const item = this._cursor.moveTo(slot) as unknown as T;
-      Atomics.store(this._atomicHeader, HDR_TAIL, (tail + 1) & 0x7fffffff);
-      Atomics.sub(this._atomicHeader, HDR_COUNT, 1);
-      return item;
+      const stride = this.struct.stride;
+      const off = slot * stride;
+      // Copy slot bytes to private consumer-local scratch BEFORE releasing slot to producer
+      this._scratchBytesView!.set(this._dataBytesView!.subarray(off, off + stride));
+      const nextTail = (tail + 1) & 0x7fffffff;
+      Atomics.store(this._atomicHeader, HDR_TAIL, nextTail);
+      Atomics.store(this._atomicHeader, HDR_COUNT, (head - nextTail) & 0x7fffffff);
+      return this._scratchCursor!.moveTo(0) as unknown as T;
     }
     if (this._count === 0) {
       return null;
@@ -221,6 +239,18 @@ export class AegisRingBuffer<T = any> {
     this._tail++;
     this._count--;
     return item;
+  }
+
+  /**
+   * Dequeue directly into a caller-supplied plain object snapshot before releasing the slot.
+   */
+  public dequeueInto(target: Record<string, any>): boolean {
+    const item = this.dequeue();
+    if (item === null) return false;
+    for (const field of this.struct.fields) {
+      target[field.name] = (item as any)[field.name];
+    }
+    return true;
   }
 
   /**
@@ -248,8 +278,10 @@ export class AegisRingBuffer<T = any> {
    */
   public peek(): T | null {
     if (this._atomicHeader !== null) {
-      if (Atomics.load(this._atomicHeader, HDR_COUNT) <= 0) return null;
-      const slot = Atomics.load(this._atomicHeader, HDR_TAIL) & this._mask;
+      const tail = Atomics.load(this._atomicHeader, HDR_TAIL);
+      const head = Atomics.load(this._atomicHeader, HDR_HEAD);
+      if (tail === head) return null;
+      const slot = tail & this._mask;
       return this._cursor.moveTo(slot) as unknown as T;
     }
     if (this._count === 0) return null;
