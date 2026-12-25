@@ -59,7 +59,7 @@
     "url": "https://github.com/aventine-labs/aegis-js/issues"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "typescript": "^5.4.0",
     "vitepress": "^1.0.0"
   }
